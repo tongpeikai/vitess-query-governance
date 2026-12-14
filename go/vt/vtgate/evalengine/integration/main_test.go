@@ -1,1 +1,1 @@
-../../../../mysql/collations/integration/main_test.go
+D:/shixi/mysql/Vitess/vitess-main/go/mysql/collations/integration/main_test.go
