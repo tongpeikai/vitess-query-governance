@@ -12,14 +12,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Setup MySQL
-        uses: ./.github/actions/setup-mysql
-        with:
-          flavor: mysql-8.0
-      - name: Install E2E system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y make g++ curl git wget
       - run: go test -count=1 ./go/vt/vtgate/intelligence ./go/vt/vtgate/executorcontext
       - run: go test -race -count=1 ./go/vt/vtgate/intelligence
       - run: go test -run=^$ ./go/vt/vtgate
@@ -47,6 +39,14 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Setup MySQL
+        uses: ./.github/actions/setup-mysql
+        with:
+          flavor: mysql-8.0
+      - name: Install E2E system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y make g++ curl git wget
       - name: Install etcd server
         run: |
           version=3.7.4
