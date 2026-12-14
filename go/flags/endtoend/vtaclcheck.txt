@@ -1,0 +1,22 @@
+vtaclcheck checks that the access-control list (ACL) rules in a given file are valid.
+
+Usage:
+  vtaclcheck [flags]
+
+Flags:
+      --acl-file string                                             The path of the JSON ACL file to check
+      --config-file string                                          Full path of the config file (with extension) to use. If set, --config-path, --config-type, and --config-name are ignored.
+      --config-file-not-found-handling ConfigFileNotFoundHandling   Behavior when a config file is not found. (Options: error, exit, ignore, warn) (default warn)
+      --config-name string                                          Name of the config file (without extension) to search for. (default "vtconfig")
+      --config-path strings                                         Paths to search for config files in. (default [{{ .Workdir }}])
+      --config-persistence-min-interval duration                    minimum interval between persisting dynamic config changes back to disk (if no change has occurred, nothing is done). (default 1s)
+      --config-type string                                          Config file type (omit to infer config type from file extension).
+  -h, --help[=true|false]                                           help for vtaclcheck
+      --log-err-stacks[=true|false]                                 log stack traces for errors
+      --log-format string                                           log output format: json for machine-readable JSON, text for human-readable colored output (default "json")
+      --log-level string                                            minimum log level (debug, info, warn, error) (default "info")
+      --pprof strings                                               enable profiling
+      --pprof-http[=true|false]                                     enable pprof http endpoints
+      --security-policy string                                      the name of a registered security policy to use for controlling access to URLs - empty means allow all for anyone (built-in policies: deny-all, read-only)
+      --static-auth-file string                                     The path of the auth_server_static JSON file to check
+  -v, --version[=true|false]                                        print binary version

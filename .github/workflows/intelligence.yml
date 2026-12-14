@@ -1,0 +1,32 @@
+name: intelligence
+
+on:
+  pull_request:
+  push:
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -count=1 ./go/vt/vtgate/intelligence ./go/vt/vtgate/executorcontext
+      - run: go test -race -count=1 ./go/vt/vtgate/intelligence
+      - run: go test -run=^$ ./go/vt/vtgate
+
+  linux-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -count=1 ./go/vt/vtgate/intelligence ./go/vt/vtgate/executorcontext ./go/vt/vtgate
+      - run: go test -race -count=1 ./go/vt/vtgate/intelligence ./go/vt/vtgate/executorcontext
+      - run: bash scripts/intelligence/start.sh
+      - run: test -d "${HOME}/vitess-intelligence-data/shard0" && test -d "${HOME}/vitess-intelligence-data/shard1"
+      - run: bash scripts/intelligence/test.sh
+      - if: always()
+        run: bash scripts/intelligence/stop.sh

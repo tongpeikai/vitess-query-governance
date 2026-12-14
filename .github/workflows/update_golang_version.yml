@@ -1,0 +1,148 @@
+name: Update Golang Version
+
+permissions: read-all
+on:
+  schedule:
+    - cron: "0 0 * * *" # Runs every day at midnight UTC
+  workflow_dispatch:
+
+jobs:
+  update_golang_version:
+    if: github.repository == 'vitessio/vitess'
+    permissions:
+      contents: read
+      pull-requests: read
+    strategy:
+      matrix:
+        branch: [ main, release-24.0, release-23.0 ]
+    name: Update Golang Version
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-app
+      deployment: false
+    timeout-minutes: 10
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+
+      - name: Generate GitHub App token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        id: app-token
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-members: read
+
+      - name: Get GitHub App User ID
+        id: get-user-id
+        env:
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: echo "user-id=$(gh api "/users/${APP_SLUG}[bot]" --jq .id)" >> "$GITHUB_OUTPUT"
+
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.branch }}
+          persist-credentials: 'false'
+
+      - name: Set up Go
+        # The shared setup-go action is resolved from the matrix.branch
+        # checkout, where it may not exist or may be outdated. This job only
+        # compiles the small go-upgrade tool once a day, so caching is not
+        # worth it anyway.
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Detect new version and update codebase
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOTOOLCHAIN: auto
+        id: detect-and-update
+        run: |
+          old_go_version=$(go run ./go/tools/go-upgrade/go-upgrade.go get go-version)
+          echo "old-go-version=${old_go_version}" >> $GITHUB_OUTPUT
+
+          if [[ "${{ matrix.branch }}" == "main" ]]; then
+            go run ./go/tools/go-upgrade/go-upgrade.go upgrade --main --allow-major-upgrade
+          else
+            go run ./go/tools/go-upgrade/go-upgrade.go upgrade
+          fi
+
+          output=$(git status -s)
+          if [ -z "${output}" ]; then
+            exit 0
+          fi
+          
+          go_version=$(go run ./go/tools/go-upgrade/go-upgrade.go get go-version)
+          bootstrap_version=$(go run ./go/tools/go-upgrade/go-upgrade.go get bootstrap-version)
+          echo "go-version=${go_version}" >> $GITHUB_OUTPUT
+          echo "bootstrap-version=${bootstrap_version}" >> $GITHUB_OUTPUT
+
+          # Check if the PR already exists, if it does then do not create new PR.
+          gh pr list -S 'is:open "[${{ matrix.branch }}] Upgrade the Golang version to go${go_version}"' > out.txt 2>&1 | true
+          if [ -s out.txt ]; then
+            rm -f out.txt
+            exit 0
+          fi
+          rm -f out.txt
+          echo "create-pr=true" >> $GITHUB_OUTPUT
+
+      - name: Create Pull Request
+        id: create-pr
+        if: steps.detect-and-update.outputs.create-pr == 'true'
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          committer: "${{ steps.app-token.outputs.app-slug }}[bot] <${{ steps.get-user-id.outputs.user-id }}+${{ steps.app-token.outputs.app-slug }}[bot]@users.noreply.github.com>"
+          author: "${{ steps.app-token.outputs.app-slug }}[bot] <${{ steps.get-user-id.outputs.user-id }}+${{ steps.app-token.outputs.app-slug }}[bot]@users.noreply.github.com>"
+          branch: "upgrade-go-to-${{steps.detect-and-update.outputs.go-version}}-on-${{ matrix.branch }}"
+          commit-message: "bump go version to go${{steps.detect-and-update.outputs.go-version}}"
+          signoff: true
+          delete-branch: true
+          team-reviewers: Release
+          title: "[${{ matrix.branch }}] Upgrade the Golang version to `go${{steps.detect-and-update.outputs.go-version}}`"
+          body: |
+            This Pull Request bumps the Golang version to `go${{steps.detect-and-update.outputs.go-version}}` and the bootstrap version to `${{steps.detect-and-update.outputs.bootstrap-version}}`.
+
+            > Do not trust the bot blindly. A thorough code review must be done to ensure all the files have been correctly modified.
+            
+            cc @vitessio/release
+          base: ${{ matrix.branch }}
+          labels: |
+            go
+            Benchmark me
+            Component: General
+            Type: CI/Build
+
+      # vitess-bot cannot approve the pull requests it opens, so a separate App approves the ones
+      # this job created, at the commit it pushed.
+      - name: Generate approver App token
+        if: steps.create-pr.outputs.pull-request-operation == 'created'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        id: approver-token
+        with:
+          client-id: ${{ vars.APPROVER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.APPROVER_PRIVATE_KEY }}
+          permission-pull-requests: write
+
+      - name: Approve Pull Request
+        if: steps.create-pr.outputs.pull-request-operation == 'created'
+        env:
+          GH_TOKEN: ${{ steps.approver-token.outputs.token }}
+          PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number }}
+          HEAD_SHA: ${{ steps.create-pr.outputs.pull-request-head-sha }}
+        run: |
+          current=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '"\(.state) \(.draft) \(.head.sha)"')
+          if [[ "$current" != "open false ${HEAD_SHA}" ]]; then
+            echo "::warning::Not approving #${PR_NUMBER}: it changed since this job created it (${current})"
+            exit 0
+          fi
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews" \
+            -f commit_id="$HEAD_SHA" -f event=APPROVE --silent

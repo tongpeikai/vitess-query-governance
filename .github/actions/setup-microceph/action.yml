@@ -1,0 +1,93 @@
+name: 'Setup MicroCeph'
+description: 'Provision a single-node MicroCeph with an S3-compatible RGW for use in GitHub Actions workflows, and export AWS_* variables pointing at it'
+runs:
+  using: "composite"
+  steps:
+    # The Snap Store often doesn't answer GitHub's runners, so jobs install the
+    # snaps from a cache entry instead. Jobs only restore. The go_cache_warm
+    # workflow is the only writer: on a push to main or a release branch it
+    # saves what download-snaps.sh downloads, unless an entry with this key
+    # exists. The key holds the script's hash, so a change to it starts a new
+    # entry; the microceph-snaps job there uses the same key.
+    - name: Restore the MicroCeph snaps
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: dist/microceph-snaps
+        key: microceph-snaps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/setup-microceph/download-snaps.sh') }}
+
+    # Without an entry (after a change to the script, until a push to the base
+    # branch saves one, or in vitess-security, where go_cache_warm doesn't run),
+    # download them from the Snap Store.
+    - name: Download the MicroCeph snaps
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash -e {0}
+      run: '"${GITHUB_ACTION_PATH}/download-snaps.sh" dist/microceph-snaps'
+
+    - name: Install MicroCeph
+      shell: bash -e {0}
+      run: |
+        # With their assertions acknowledged, snaps install from files as they
+        # would from the store, without contacting it. The snapd snap goes
+        # first, then MicroCeph's base.
+        for snap in snapd core24 microceph; do
+          sudo snap ack "dist/microceph-snaps/${snap}.assert"
+        done
+        for snap in snapd core24 microceph; do
+          sudo snap install "dist/microceph-snaps/${snap}.snap"
+        done
+        # Hold every snap's automatic refreshes, so that none can restart snapd
+        # or Ceph mid-job: the cached snaps can be older than the store's.
+        sudo snap refresh --hold
+
+    - name: Bootstrap a single-node cluster with loop-file OSDs
+      shell: bash -e {0}
+      run: |
+        sudo microceph cluster bootstrap
+        # Three OSDs are the minimum for a healthy cluster; loop files are
+        # sparse, so this costs little disk until objects are written.
+        sudo microceph disk add loop,4G,3
+
+    - name: Enable the RGW and create a user
+      shell: bash -e {0}
+      run: |
+        sudo microceph enable rgw --port 8080
+
+        # Per-job credentials. They never leave this runner and RGW only
+        # listens on localhost, but masking keeps credential-shaped strings
+        # out of public job logs all the same.
+        ACCESS_KEY=$(openssl rand -hex 16)
+        SECRET_KEY=$(openssl rand -hex 32)
+        echo "::add-mask::$ACCESS_KEY"
+        echo "::add-mask::$SECRET_KEY"
+
+        # The snap always ships microceph.radosgw-admin; the unprefixed name
+        # is a store-side alias that the MicroCeph tutorial relies on.
+        RGW_ADMIN=$(command -v radosgw-admin || echo microceph.radosgw-admin)
+        # user create echoes the keys back as JSON; keep them out of the log.
+        sudo "$RGW_ADMIN" user create --uid=vitess --display-name=vitess \
+          --access-key="$ACCESS_KEY" --secret-key="$SECRET_KEY" > /dev/null
+
+        # Wait for the gateway to answer. An anonymous request gets either an
+        # empty bucket listing (200) or AccessDenied (403); both mean it is up.
+        for i in $(seq 1 120); do
+          if curl -s --max-time 5 -o /dev/null -w '%{http_code}' http://localhost:8080/ | grep -qE '^(200|403)$'; then
+            break
+          fi
+          if [ "$i" -eq 120 ]; then
+            echo "RGW did not start listening on :8080 within 120s"
+            sudo microceph status
+            exit 1
+          fi
+          sleep 1
+        done
+
+        # The tests create AWS_BUCKET themselves (ensureBucket in
+        # go/test/endtoend/backup/s3); nothing here needs to.
+        {
+          echo "AWS_ENDPOINT=http://localhost:8080"
+          echo "AWS_ACCESS_KEY_ID=$ACCESS_KEY"
+          echo "AWS_SECRET_ACCESS_KEY=$SECRET_KEY"
+          echo "AWS_REGION=us-east-1"
+          echo "AWS_BUCKET=test-bucket"
+        } >> "$GITHUB_ENV"
