@@ -54,4 +54,4 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/etcd-v${version}-linux-amd64" >> "$GITHUB_PATH"
       - run: source build.env && NOVTADMINBUILD=1 make build
-      - run: source build.env && export VTDATAROOT=/tmp/vtdataroot && go test -count=1 -timeout 30m ./go/test/endtoend/sharded
+      - run: mkdir -p /tmp/vtdataroot && source build.env && export VTDATAROOT=/tmp/vtdataroot && go test -count=1 -timeout 30m ./go/test/endtoend/sharded
