@@ -30,3 +30,14 @@ jobs:
       - run: bash scripts/intelligence/test.sh
       - if: always()
         run: bash scripts/intelligence/stop.sh
+
+  real-vitess-two-shard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: source build.env && NOVTADMINBUILD=1 make build
+      - run: source build.env && go test -count=1 -timeout 30m ./go/test/endtoend/sharded
