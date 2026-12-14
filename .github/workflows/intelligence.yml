@@ -39,7 +39,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go install go.etcd.io/etcd/v3/etcd@v3.7.4
+      - run: go install go.etcd.io/etcd/v3@v3.7.4
         env:
           GOBIN: ${{ runner.tool_cache }}/vitess-go-bin
       - run: echo "${{ runner.tool_cache }}/vitess-go-bin" >> "$GITHUB_PATH"
